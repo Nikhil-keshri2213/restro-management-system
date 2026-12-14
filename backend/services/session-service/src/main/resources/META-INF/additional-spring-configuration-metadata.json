@@ -1,0 +1,5 @@
+{"properties": [{
+  "name": "restro.services.table-service.base-url",
+  "type": "java.lang.String",
+  "description": "A description for 'restro.services.table-service.base-url'"
+}]}
