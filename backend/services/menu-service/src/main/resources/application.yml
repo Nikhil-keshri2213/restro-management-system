@@ -1,8 +1,14 @@
 server:
   port: 8083
+
 spring:
   application:
     name: menu-service
+
+  data:
+    mongodb:
+      uri: ${MONGODB_MENU_URI:mongodb://restro:admin@localhost:27017/menu_db?authSource=admin}
+
 management:
   endpoints:
     web:
