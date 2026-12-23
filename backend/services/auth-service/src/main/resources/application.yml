@@ -4,6 +4,8 @@ server:
 spring:
   application:
     name: auth-service
+  jackson:
+    time-zone: Asia/Kolkata
 
   datasource:
     url: jdbc:postgresql://localhost:5432/auth_db

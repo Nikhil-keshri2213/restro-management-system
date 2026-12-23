@@ -3,6 +3,8 @@ server:
 spring:
   application:
     name: notification-service
+  jackson:
+    time-zone: Asia/Kolkata
 management:
   endpoints:
     web:

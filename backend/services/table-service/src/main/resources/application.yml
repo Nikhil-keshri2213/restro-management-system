@@ -4,11 +4,13 @@ server:
 spring:
   application:
     name: table-service
+  jackson:
+    time-zone: Asia/Kolkata
 
   datasource:
     url: jdbc:postgresql://localhost:5432/table_db
     username: ${DB_USERNAME:restro}
-    password: ${DB_PASSWORD}
+    password: ${DB_PASSWORD:admin}
     driver-class-name: org.postgresql.Driver
 
   jpa:

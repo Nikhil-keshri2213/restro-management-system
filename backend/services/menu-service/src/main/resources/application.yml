@@ -4,6 +4,8 @@ server:
 spring:
   application:
     name: menu-service
+  jackson:
+    time-zone: Asia/Kolkata
 
   data:
     mongodb:
