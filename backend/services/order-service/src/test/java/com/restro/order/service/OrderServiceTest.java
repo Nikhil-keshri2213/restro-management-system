@@ -1,6 +1,6 @@
-
 package com.restro.order.service;
 
+import com.restro.events.order.OrderCreatedEvent;
 import com.restro.order.client.MenuServiceClient;
 import com.restro.order.client.SessionServiceClient;
 import com.restro.order.dto.client.MenuItemClientResponse;
@@ -17,9 +17,9 @@ import com.restro.order.repository.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.web.client.ResourceAccessException;
 
 import java.math.BigDecimal;
@@ -30,17 +30,28 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class OrderServiceTest {
 
-    @Mock OrderRepository orderRepository;
-    @Mock SessionServiceClient sessionServiceClient;
-    @Mock MenuServiceClient menuServiceClient;
-    @Mock OrderMapper orderMapper;
+    @Mock
+    private OrderRepository orderRepository;
 
-    @InjectMocks OrderService orderService;
+    @Mock
+    private SessionServiceClient sessionServiceClient;
+
+    @Mock
+    private MenuServiceClient menuServiceClient;
+
+    @Mock
+    private OrderMapper orderMapper;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
+    private OrderService orderService;
 
     private UUID restaurantId;
     private UUID sessionId;
@@ -53,20 +64,33 @@ class OrderServiceTest {
         sessionId = UUID.randomUUID();
         tableId = UUID.randomUUID();
         orderId = UUID.randomUUID();
+
+        orderService = new OrderService(
+                orderRepository,
+                sessionServiceClient,
+                menuServiceClient,
+                orderMapper,
+                eventPublisher
+        );
     }
 
     @Test
     void createOrder_savesConfirmedOrderAndCalculatesTotals() {
         CreateOrderRequest request = request(2);
 
-        when(sessionServiceClient.getSession(sessionId)).thenReturn(activeSession());
+        when(sessionServiceClient.getSession(sessionId))
+                .thenReturn(activeSession());
+
         when(menuServiceClient.getMenuItem("mongo-menu-id"))
                 .thenReturn(menuItem("249.00", true));
+
         when(orderRepository.save(any(Order.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         OrderResponse response = mock(OrderResponse.class);
-        when(orderMapper.toResponse(any(Order.class))).thenReturn(response);
+
+        when(orderMapper.toResponse(any(Order.class)))
+                .thenReturn(response);
 
         assertSame(response, orderService.createOrder(request));
 
@@ -75,68 +99,105 @@ class OrderServiceTest {
                         && order.getItems().size() == 1
                         && order.getItems().get(0).getQuantity() == 2
                         && order.getSubtotal().compareTo(
-                                new BigDecimal("498.00")) == 0));
+                                new BigDecimal("498.00")) == 0
+        ));
+
+        verify(eventPublisher).publishEvent(
+                any(OrderCreatedEvent.class));
 
         verify(sessionServiceClient).recordActivity(sessionId);
     }
 
     @Test
     void createOrder_rejectsInactiveSession() {
-        when(sessionServiceClient.getSession(sessionId)).thenReturn(
-                new SessionClientResponse(
-                        sessionId, tableId, "COMPLETED",
-                        Instant.now(), Instant.now(), false, null));
+        when(sessionServiceClient.getSession(sessionId))
+                .thenReturn(new SessionClientResponse(
+                        sessionId,
+                        tableId,
+                        "COMPLETED",
+                        Instant.now(),
+                        Instant.now(),
+                        false,
+                        null
+                ));
 
         assertThrows(
                 InvalidOrderException.class,
-                () -> orderService.createOrder(request(1)));
+                () -> orderService.createOrder(request(1))
+        );
 
         verifyNoInteractions(menuServiceClient, orderRepository);
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
     void createOrder_rejectsTableMismatch() {
-        when(sessionServiceClient.getSession(sessionId)).thenReturn(
-                new SessionClientResponse(
-                        sessionId, UUID.randomUUID(), "ACTIVE",
-                        Instant.now(), Instant.now(), false, null));
+        when(sessionServiceClient.getSession(sessionId))
+                .thenReturn(new SessionClientResponse(
+                        sessionId,
+                        UUID.randomUUID(),
+                        "ACTIVE",
+                        Instant.now(),
+                        Instant.now(),
+                        false,
+                        null
+                ));
 
         assertThrows(
                 InvalidOrderException.class,
-                () -> orderService.createOrder(request(1)));
+                () -> orderService.createOrder(request(1))
+        );
 
         verifyNoInteractions(menuServiceClient, orderRepository);
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
     void createOrder_rejectsMenuItemFromAnotherRestaurant() {
-        when(sessionServiceClient.getSession(sessionId)).thenReturn(activeSession());
+        when(sessionServiceClient.getSession(sessionId))
+                .thenReturn(activeSession());
 
         MenuItemClientResponse menu = new MenuItemClientResponse(
-                "mongo-menu-id", UUID.randomUUID(), "Paneer", "",
-                "MAIN_COURSE", new BigDecimal("100"),
-                null, true, true, null, null);
+                "mongo-menu-id",
+                UUID.randomUUID(),
+                "Paneer",
+                "",
+                "MAIN_COURSE",
+                new BigDecimal("100"),
+                null,
+                true,
+                true,
+                null,
+                null
+        );
 
-        when(menuServiceClient.getMenuItem("mongo-menu-id")).thenReturn(menu);
+        when(menuServiceClient.getMenuItem("mongo-menu-id"))
+                .thenReturn(menu);
 
         assertThrows(
                 InvalidOrderException.class,
-                () -> orderService.createOrder(request(1)));
+                () -> orderService.createOrder(request(1))
+        );
 
         verify(orderRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
     void createOrder_rejectsUnavailableMenuItem() {
-        when(sessionServiceClient.getSession(sessionId)).thenReturn(activeSession());
+        when(sessionServiceClient.getSession(sessionId))
+                .thenReturn(activeSession());
+
         when(menuServiceClient.getMenuItem("mongo-menu-id"))
                 .thenReturn(menuItem("100", false));
 
         assertThrows(
                 InvalidOrderException.class,
-                () -> orderService.createOrder(request(1)));
+                () -> orderService.createOrder(request(1))
+        );
 
         verify(orderRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -146,14 +207,18 @@ class OrderServiceTest {
 
         assertThrows(
                 RuntimeException.class,
-                () -> orderService.createOrder(request(1)));
+                () -> orderService.createOrder(request(1))
+        );
 
         verifyNoInteractions(menuServiceClient, orderRepository);
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
     void createOrder_activityFailureDoesNotLoseSavedOrder() {
-        when(sessionServiceClient.getSession(sessionId)).thenReturn(activeSession());
+        when(sessionServiceClient.getSession(sessionId))
+                .thenReturn(activeSession());
+
         when(menuServiceClient.getMenuItem("mongo-menu-id"))
                 .thenReturn(menuItem("100", true));
 
@@ -161,26 +226,41 @@ class OrderServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         doThrow(new ResourceAccessException("session service offline"))
-                .when(sessionServiceClient).recordActivity(sessionId);
+                .when(sessionServiceClient)
+                .recordActivity(sessionId);
 
         when(orderMapper.toResponse(any(Order.class)))
                 .thenReturn(mock(OrderResponse.class));
 
-        assertDoesNotThrow(() -> orderService.createOrder(request(1)));
+        assertDoesNotThrow(
+                () -> orderService.createOrder(request(1))
+        );
 
         verify(orderRepository).save(any(Order.class));
+
+        verify(eventPublisher).publishEvent(
+                any(OrderCreatedEvent.class));
     }
 
     @Test
     void updateOrderStatus_allowsValidProgression() {
         Order order = order(OrderStatus.CONFIRMED);
 
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
-        when(orderMapper.toResponse(order)).thenReturn(mock(OrderResponse.class));
+        when(orderRepository.findById(orderId))
+                .thenReturn(Optional.of(order));
 
-        orderService.updateOrderStatus(orderId, OrderStatus.IN_PREPARATION);
+        when(orderMapper.toResponse(order))
+                .thenReturn(mock(OrderResponse.class));
 
-        assertEquals(OrderStatus.IN_PREPARATION, order.getStatus());
+        orderService.updateOrderStatus(
+                orderId,
+                OrderStatus.IN_PREPARATION
+        );
+
+        assertEquals(
+                OrderStatus.IN_PREPARATION,
+                order.getStatus()
+        );
     }
 
     @Test
@@ -190,7 +270,11 @@ class OrderServiceTest {
 
         assertThrows(
                 InvalidOrderException.class,
-                () -> orderService.updateOrderStatus(orderId, OrderStatus.READY));
+                () -> orderService.updateOrderStatus(
+                        orderId,
+                        OrderStatus.READY
+                )
+        );
     }
 
     @Test
@@ -200,17 +284,25 @@ class OrderServiceTest {
 
         assertThrows(
                 InvalidOrderException.class,
-                () -> orderService.updateOrderStatus(orderId, OrderStatus.CANCELLED));
+                () -> orderService.updateOrderStatus(
+                        orderId,
+                        OrderStatus.CANCELLED
+                )
+        );
     }
 
     @Test
     void updateOrderStatus_rejectsUnknownOrder() {
-        when(orderRepository.findById(orderId)).thenReturn(Optional.empty());
+        when(orderRepository.findById(orderId))
+                .thenReturn(Optional.empty());
 
         assertThrows(
                 OrderNotFoundException.class,
                 () -> orderService.updateOrderStatus(
-                        orderId, OrderStatus.IN_PREPARATION));
+                        orderId,
+                        OrderStatus.IN_PREPARATION
+                )
+        );
     }
 
     @Test
@@ -218,19 +310,24 @@ class OrderServiceTest {
         Order order = order(OrderStatus.READY);
         OrderResponse response = mock(OrderResponse.class);
 
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
-        when(orderMapper.toResponse(order)).thenReturn(response);
+        when(orderRepository.findById(orderId))
+                .thenReturn(Optional.of(order));
+
+        when(orderMapper.toResponse(order))
+                .thenReturn(response);
 
         assertSame(response, orderService.getOrder(orderId));
     }
 
     @Test
     void getOrder_rejectsUnknownOrder() {
-        when(orderRepository.findById(orderId)).thenReturn(Optional.empty());
+        when(orderRepository.findById(orderId))
+                .thenReturn(Optional.empty());
 
         assertThrows(
                 OrderNotFoundException.class,
-                () -> orderService.getOrder(orderId));
+                () -> orderService.getOrder(orderId)
+        );
     }
 
     private CreateOrderRequest request(int quantity) {
@@ -249,15 +346,33 @@ class OrderServiceTest {
 
     private SessionClientResponse activeSession() {
         return new SessionClientResponse(
-                sessionId, tableId, "ACTIVE",
-                Instant.now(), Instant.now(), false, null);
+                sessionId,
+                tableId,
+                "ACTIVE",
+                Instant.now(),
+                Instant.now(),
+                false,
+                null
+        );
     }
 
-    private MenuItemClientResponse menuItem(String price, boolean available) {
+    private MenuItemClientResponse menuItem(
+            String price,
+            boolean available) {
+
         return new MenuItemClientResponse(
-                "mongo-menu-id", restaurantId, "Paneer Butter Masala", "",
-                "MAIN_COURSE", new BigDecimal(price),
-                null, true, available, null, null);
+                "mongo-menu-id",
+                restaurantId,
+                "Paneer Butter Masala",
+                "",
+                "MAIN_COURSE",
+                new BigDecimal(price),
+                null,
+                true,
+                available,
+                null,
+                null
+        );
     }
 
     private Order order(OrderStatus status) {

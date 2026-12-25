@@ -1,5 +1,6 @@
 package com.restro.order.service;
 
+import com.restro.events.order.OrderCreatedEvent;
 import com.restro.order.client.MenuServiceClient;
 import com.restro.order.client.SessionServiceClient;
 import com.restro.order.dto.client.MenuItemClientResponse;
@@ -15,6 +16,8 @@ import com.restro.order.exception.InvalidOrderException;
 import com.restro.order.exception.OrderNotFoundException;
 import com.restro.order.mapper.OrderMapper;
 import com.restro.order.repository.OrderRepository;
+
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClientException;
@@ -30,15 +33,18 @@ public class OrderService {
     private final SessionServiceClient sessionServiceClient;
     private final MenuServiceClient menuServiceClient;
     private final OrderMapper orderMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OrderService(OrderRepository orderRepository,
-                        SessionServiceClient sessionServiceClient,
-                        MenuServiceClient menuServiceClient,
-                        OrderMapper orderMapper) {
+            SessionServiceClient sessionServiceClient,
+            MenuServiceClient menuServiceClient,
+            OrderMapper orderMapper,
+            ApplicationEventPublisher eventPublisher) {
         this.orderRepository = orderRepository;
         this.sessionServiceClient = sessionServiceClient;
         this.menuServiceClient = menuServiceClient;
         this.orderMapper = orderMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -103,11 +109,32 @@ public class OrderService {
         order.setSubtotal(subtotal);
         Order savedOrder = orderRepository.save(order);
 
-        // Activity update is best-effort: it must not turn a successfully saved order into a failed request.
+        OrderCreatedEvent event = new OrderCreatedEvent(
+                UUID.randomUUID(),
+                savedOrder.getId(),
+                savedOrder.getRestaurantId(),
+                savedOrder.getSessionId(),
+                savedOrder.getTableId(),
+                savedOrder.getItems().stream()
+                        .map(item -> new OrderCreatedEvent.OrderItem(
+                                item.getMenuItemId(),
+                                item.getItemName(),
+                                item.getQuantity(),
+                                item.getUnitPrice(),
+                                item.getLineTotal()))
+                        .toList(),
+                savedOrder.getSubtotal(),
+                savedOrder.getCreatedAt());
+
+        eventPublisher.publishEvent(event);
+
+        // Activity update is best-effort: it must not turn a successfully saved order
+        // into a failed request.
         try {
             sessionServiceClient.recordActivity(request.getSessionId());
         } catch (RestClientException ignored) {
-            // The order is already persisted. Session activity can be refreshed by subsequent guest activity.
+            // The order is already persisted. Session activity can be refreshed by
+            // subsequent guest activity.
         }
 
         return orderMapper.toResponse(savedOrder);
