@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 
 import java.time.Instant;
 
@@ -120,5 +121,17 @@ public ResponseEntity<ErrorResponse> handleMethodArgumentTypeMismatch(
                         HttpStatus.BAD_REQUEST,
                         "Invalid request parameter",
                         request.getRequestURI());
+}
+
+@ExceptionHandler(HttpMessageNotReadableException.class)
+public ResponseEntity<ErrorResponse> handleInvalidRequestBody(
+        HttpMessageNotReadableException exception,
+        HttpServletRequest request) {
+
+    return buildResponse(
+            HttpStatus.BAD_REQUEST,
+            "Invalid request body",
+            request.getRequestURI()
+    );
 }
 }

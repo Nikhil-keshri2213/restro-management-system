@@ -5,6 +5,7 @@ server:
 spring:
   application:
     name: api-gateway
+
   jackson:
     time-zone: Asia/Kolkata
 
@@ -31,6 +32,24 @@ spring:
               uri: http://localhost:8083
               predicates:
                 - Path=/api/v1/menu/**
+
+            # Order Service
+            - id: order-service
+              uri: http://localhost:8084
+              predicates:
+                - Path=/api/v1/orders/**
+
+            # Kitchen Service
+            - id: kitchen-service
+              uri: http://localhost:8085
+              predicates:
+                - Path=/api/v1/kitchen/**
+
+            # Billing Service
+            - id: billing-service
+              uri: http://localhost:8086
+              predicates:
+                - Path=/api/v1/billing/**
 
             # Table Service
             - id: table-service
