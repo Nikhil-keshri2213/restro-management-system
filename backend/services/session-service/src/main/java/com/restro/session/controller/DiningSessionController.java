@@ -23,7 +23,7 @@ public class DiningSessionController {
 
     @PostMapping("/start")
     public ResponseEntity<DiningSessionResponse> startSession(@Valid @RequestBody StartSessionRequest request) {
-        DiningSession session = diningSessionService.startOrGetSession(request.tableId());
+        DiningSession session = diningSessionService.startOrGetSession(request);
         return ResponseEntity.ok(diningSessionMapper.toResponse(session));
     }
 

@@ -1,5 +1,7 @@
+
 package com.restro.session.client;
 
+import com.restro.session.client.dto.TableServiceResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -17,22 +19,20 @@ public class TableServiceClient {
     @Value("${restro.services.table-service.base-url}")
     private String tableServiceBaseUrl;
 
-    public boolean tableExists(UUID tableId) {
+    public TableServiceResponse getTable(UUID tableId) {
 
         RestClient restClient = restClientBuilder
                 .baseUrl(tableServiceBaseUrl)
                 .build();
 
         try {
-            restClient.get()
+            return restClient.get()
                     .uri("/api/v1/tables/{tableId}", tableId)
                     .retrieve()
-                    .toBodilessEntity();
-
-            return true;
+                    .body(TableServiceResponse.class);
 
         } catch (HttpClientErrorException.NotFound exception) {
-            return false;
+            return null;
         }
     }
 }

@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spice &amp; Ember Bistro — QR Ordering</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Playfair Display -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            cream: '#FAF6F0',
+            'cream-dark': '#F1EAE0',
+            charcoal: '#2C2420',
+            'charcoal-muted': '#6B5E56',
+            terracotta: '#C85A32',
+            'terracotta-dark': '#A84724',
+            sage: '#3F6A58',
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            serif: ['Playfair Display', 'serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Hide scrollbar for category pills on mobile */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* Subtle fade-in animation */
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(12px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .animate-fade-up {
+      animation: fadeUp 0.35s ease-out forwards;
+    }
+    /* Smooth centered modal scale/fade-in */
+    @keyframes modalPop {
+      from {
+        opacity: 0;
+        transform: scale(0.95) translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+      }
+    }
+    .animate-modal-pop {
+      animation: modalPop 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @media print {
+      body * { visibility: hidden; }
+      #receipt-panel, #receipt-panel * { visibility: visible; }
+      #receipt-panel { position: absolute; left: 0; top: 0; width: 100%; }
+      #receipt-panel button { display: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-cream text-charcoal font-sans antialiased selection:bg-terracotta/20">
+
+  <!-- Toast / Inline Message Banner (replaces alert()) -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-sm w-[92%] rounded-xl px-4 py-3 text-sm font-medium shadow-lg transition-all duration-300"></div>
+
+  <!-- =================================================================== -->
+  <!-- MAIN ORDERING FLOW (Hero + Customer Form + Menu)                    -->
+  <!-- =================================================================== -->
+  <div id="ordering-view" class="pb-28">
+
+    <!-- 1. WELCOME SCREEN (HERO) -->
+    <header class="relative overflow-hidden bg-gradient-to-b from-[#2C2420] via-[#3A2E28] to-[#2C2420] text-cream">
+      <!-- Subtle warm decorative glow -->
+      <div class="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-terracotta/20 blur-3xl pointer-events-none"></div>
+      <div class="absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-amber-500/10 blur-3xl pointer-events-none"></div>
+
+      <div class="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 sm:pt-16 sm:pb-20 text-center">
+        <!-- Table Badge (Dynamic from QR Code) -->
+        <div id="hero-table-badge" class="inline-flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 rounded-full bg-white/10 backdrop-blur-sm border border-white/15 text-amber-200 text-xs font-semibold tracking-wider uppercase mb-6">
+          <span id="hero-table-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="hero-table-label">Table #12</span>
+          <span class="opacity-50">&bull;</span>
+          <span id="hero-table-capacity">Capacity: 4</span>
+          <span class="opacity-50">&bull;</span>
+          <span id="hero-table-status" class="text-emerald-300">Available</span>
+        </div>
+
+        <!-- Restaurant Name -->
+        <h1 class="font-serif text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white mb-4">
+          Spice &amp; Ember Bistro
+        </h1>
+
+        <!-- Tagline -->
+        <p class="text-cream/80 text-base sm:text-lg max-w-xl mx-auto leading-relaxed mb-8">
+          Wood-fired pure-vegetarian comfort food &amp; handcrafted drinks, freshly prepared and served right to your table.
+        </p>
+
+        <!-- Start Ordering CTA -->
+        <button
+          id="start-ordering-btn"
+          class="inline-flex items-center justify-center gap-2 bg-terracotta hover:bg-terracotta-dark active:scale-[0.98] text-white font-semibold px-8 py-3.5 rounded-full shadow-lg shadow-terracotta/30 transition-all cursor-pointer"
+        >
+          Start Ordering
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 2. CUSTOMER DETAILS FORM -->
+    <section id="customer-form-section" class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10">
+      <div class="bg-white rounded-2xl border border-cream-dark shadow-sm p-5 sm:p-7">
+        <div class="flex items-center justify-between mb-5">
+          <div>
+            <h2 class="font-serif text-2xl sm:text-3xl font-bold text-charcoal">Your Details</h2>
+            <p class="text-sm text-charcoal-muted mt-0.5">We'll use this for your order &amp; digital bill.</p>
+          </div>
+          <span class="text-xs font-semibold bg-cream px-3 py-1 rounded-full text-charcoal-muted">Step 1</span>
+        </div>
+
+        <form id="customer-form" class="grid grid-cols-1 md:grid-cols-2 gap-5" novalidate>
+          <!-- Left Column: Inputs -->
+          <div class="space-y-4">
+            <!-- Name -->
+            <div>
+              <label for="customer-name" class="block text-sm font-medium text-charcoal mb-1.5">
+                Full Name <span class="text-terracotta">*</span>
+              </label>
+              <input
+                type="text"
+                id="customer-name"
+                required
+                placeholder="e.g., Aarav Sharma"
+                class="w-full px-4 py-2.5 rounded-xl bg-cream/60 border border-cream-dark text-charcoal placeholder:text-charcoal-muted/60 focus:outline-none focus:ring-2 focus:ring-terracotta/40 focus:border-terracotta transition"
+              />
+            </div>
+
+            <!-- Email & People on Table -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="sm:col-span-2">
+                <label for="customer-email" class="block text-sm font-medium text-charcoal mb-1.5">
+                  Email Address <span class="text-terracotta">*</span>
+                </label>
+                <input
+                  type="email"
+                  id="customer-email"
+                  required
+                  placeholder="aarav@example.com"
+                  class="w-full px-4 py-2.5 rounded-xl bg-cream/60 border border-cream-dark text-charcoal placeholder:text-charcoal-muted/60 focus:outline-none focus:ring-2 focus:ring-terracotta/40 focus:border-terracotta transition"
+                />
+              </div>
+
+              <div>
+                <label for="people-count" class="block text-sm font-medium text-charcoal mb-1.5">
+                  Guests <span class="text-terracotta">*</span>
+                </label>
+                <div class="flex items-center justify-between bg-cream/60 border border-cream-dark rounded-xl px-2 py-1.5">
+                  <button
+                    type="button"
+                    id="guests-dec"
+                    class="w-8 h-8 rounded-lg bg-white border border-cream-dark text-charcoal font-bold hover:bg-cream-dark transition cursor-pointer"
+                    aria-label="Decrease guests"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    id="people-count"
+                    value="2"
+                    min="1"
+                    max="4"
+                    required
+                    class="w-12 text-center bg-transparent font-semibold text-charcoal focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    id="guests-inc"
+                    class="w-8 h-8 rounded-lg bg-white border border-cream-dark text-charcoal font-bold hover:bg-cream-dark transition cursor-pointer"
+                    aria-label="Increase guests"
+                  >
+                    +
+                  </button>
+                </div>
+                <p id="capacity-hint" class="text-[11px] text-charcoal-muted mt-1">Max capacity: 4 guests</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Live List of Items Summary -->
+          <div class="flex flex-col pt-3 md:pt-0 border-t md:border-t-0 md:border-l border-cream-dark md:pl-5">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium text-charcoal">List of Items Selected</span>
+              <span id="form-item-badge" class="text-xs font-semibold text-terracotta bg-terracotta/10 px-2.5 py-0.5 rounded-full">0 items</span>
+            </div>
+            <div id="form-items-preview" class="flex-1 text-sm text-charcoal-muted bg-cream/50 rounded-xl px-4 py-3 border border-dashed border-cream-dark overflow-y-auto max-h-40">
+              No items selected yet. Browse the menu below to add dishes!
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 3. MENU ITEMS SECTION -->
+    <section id="menu-section" class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h2 class="font-serif text-2xl sm:text-3xl font-bold text-charcoal">Pure-Veg Menu</h2>
+          <p class="text-sm text-charcoal-muted mt-0.5">Freshly crafted vegetarian dishes for <span id="menu-table-number">Table #12</span></p>
+        </div>
+        <span class="text-xs font-semibold bg-cream-dark px-3 py-1 rounded-full text-charcoal-muted">Step 2</span>
+      </div>
+
+      <!-- Category Filter Pills (horizontal scroll on mobile, wrapped on desktop) -->
+      <div id="category-filters" class="flex md:flex-wrap gap-2 overflow-x-auto no-scrollbar pb-3 mb-5">
+        <!-- Populated by JS -->
+      </div>
+
+      <!-- Menu Items Responsive Grid -->
+      <div id="menu-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+        <!-- Populated by JS -->
+      </div>
+    </section>
+
+    <!-- STICKY BOTTOM CART BAR -->
+    <div id="sticky-cart-bar" class="fixed bottom-0 inset-x-0 z-30 p-3 sm:p-4 bg-gradient-to-t from-cream via-cream/95 to-transparent pointer-events-none">
+      <div class="max-w-xl mx-auto pointer-events-auto">
+        <button
+          id="open-cart-btn"
+          class="w-full flex items-center justify-between bg-charcoal hover:bg-[#3A2E28] text-white rounded-2xl px-5 py-3.5 shadow-xl shadow-charcoal/25 transition-all active:scale-[0.99] cursor-pointer"
+        >
+          <div class="flex items-center gap-3">
+            <span id="cart-bar-count" class="flex items-center justify-center min-w-[28px] h-7 px-2 rounded-lg bg-terracotta text-white text-sm font-bold">
+              0
+            </span>
+            <div class="text-left">
+              <p class="text-xs text-white/70 leading-none mb-0.5">Subtotal</p>
+              <p id="cart-bar-subtotal" class="text-base font-bold leading-none">₹0</p>
+            </div>
+          </div>
+          <span class="flex items-center gap-1.5 text-sm font-semibold text-amber-200">
+            Review Your Order
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- 4. CENTERED & ENHANCED "REVIEW YOUR ORDER" MODAL                    -->
+  <!-- =================================================================== -->
+  <div id="cart-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="review-order-title">
+    <!-- Modal Card -->
+    <div id="cart-modal-card" class="w-full max-w-lg max-h-[90vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-modal-pop">
+      <!-- Sticky Header -->
+      <div class="flex items-center justify-between px-5 py-4 border-b border-cream-dark bg-white shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 id="review-order-title" class="font-serif text-xl sm:text-2xl font-bold text-charcoal">Review Your Order</h3>
+          <span id="modal-item-count-badge" class="text-xs font-bold bg-terracotta/10 text-terracotta px-2.5 py-0.5 rounded-full">0 items</span>
+          <span id="modal-table-badge" class="text-xs font-semibold bg-cream text-charcoal-muted px-2.5 py-0.5 rounded-full border border-cream-dark">Table #12</span>
+        </div>
+        <button id="close-cart-btn" class="w-9 h-9 rounded-full bg-cream hover:bg-cream-dark flex items-center justify-center text-charcoal transition shrink-0 cursor-pointer" aria-label="Close modal">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Scrollable Body -->
+      <div class="p-5 overflow-y-auto space-y-5 flex-1">
+        <!-- Customer & Dining Summary Card -->
+        <div class="bg-cream/60 rounded-xl p-4 border border-cream-dark">
+          <div class="flex items-center justify-between mb-2">
+            <p class="text-xs font-semibold uppercase tracking-wider text-charcoal-muted">Customer &amp; Dining Details</p>
+            <button type="button" id="edit-customer-btn" class="text-xs font-semibold text-terracotta hover:text-terracotta-dark hover:underline cursor-pointer">
+              Edit Details
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
+            <div>
+              <span class="text-xs text-charcoal-muted block">Name</span>
+              <span id="modal-name" class="font-medium text-charcoal">—</span>
+            </div>
+            <div>
+              <span class="text-xs text-charcoal-muted block">People on Table</span>
+              <span id="modal-guests" class="font-medium text-charcoal">2</span>
+            </div>
+            <div class="sm:col-span-2">
+              <span class="text-xs text-charcoal-muted block">Email (for Digital Bill)</span>
+              <span id="modal-email" class="font-medium text-charcoal break-all">—</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cart Items List -->
+        <div>
+          <p class="text-xs font-semibold uppercase tracking-wider text-charcoal-muted mb-2">Selected Items</p>
+          <div id="modal-items-list" class="divide-y divide-cream-dark">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Sticky Footer -->
+      <div class="p-5 border-t border-cream-dark bg-cream/30 shrink-0 space-y-3.5">
+        <!-- Optional Kitchen Note -->
+        <div>
+          <label for="kitchen-note" class="sr-only">Kitchen Note</label>
+          <input
+            type="text"
+            id="kitchen-note"
+            placeholder="Add kitchen note (e.g., Less spicy, no onions)..."
+            class="w-full px-3.5 py-2 text-sm rounded-xl bg-white border border-cream-dark text-charcoal placeholder:text-charcoal-muted/60 focus:outline-none focus:ring-2 focus:ring-terracotta/30 focus:border-terracotta transition"
+          />
+        </div>
+
+        <!-- Bill Breakdown -->
+        <div class="space-y-1.5 text-sm">
+          <div class="flex justify-between text-charcoal-muted">
+            <span>Subtotal</span>
+            <span id="modal-subtotal">₹0</span>
+          </div>
+          <div class="flex justify-between text-charcoal-muted">
+            <span>GST &amp; Taxes (5%)</span>
+            <span id="modal-gst">₹0</span>
+          </div>
+          <div class="flex justify-between text-base font-bold text-charcoal pt-2 border-t border-cream-dark">
+            <span>Grand Total</span>
+            <span id="modal-total">₹0</span>
+          </div>
+        </div>
+
+        <button
+          id="place-order-btn"
+          class="w-full bg-terracotta hover:bg-terracotta-dark active:scale-[0.99] text-white font-semibold py-3.5 rounded-xl shadow-md shadow-terracotta/25 transition cursor-pointer"
+        >
+          Place Order &bull; ₹0
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- 5. ORDER TRACKING & STATUS VIEW                                     -->
+  <!-- =================================================================== -->
+  <section id="tracking-view" class="hidden max-w-2xl mx-auto px-4 sm:px-6 py-8 sm:py-12 animate-fade-up">
+    <!-- Top Bar -->
+    <div class="text-center mb-6">
+      <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sage/10 text-sage text-xs font-semibold mb-3">
+        <span class="w-2 h-2 rounded-full bg-sage animate-pulse"></span>
+        Order Confirmed
+      </div>
+      <h2 class="font-serif text-3xl font-bold text-charcoal">Tracking Your Order</h2>
+      <p class="text-sm text-charcoal-muted mt-1">
+        Order ID: <span id="track-order-id" class="font-bold text-charcoal">ORD-0000</span> &bull; <span id="track-table-number">Table #12</span>
+      </p>
+    </div>
+
+    <!-- Live Status Card -->
+    <div class="bg-white rounded-2xl border border-cream-dark shadow-sm p-5 sm:p-6 mb-5">
+      <div class="flex items-center justify-between gap-2 mb-5">
+        <h3 class="font-semibold text-charcoal">Live Order Status</h3>
+        <button
+          id="simulate-status-btn"
+          class="text-xs font-semibold px-3 py-1.5 rounded-full bg-cream hover:bg-cream-dark text-charcoal transition cursor-pointer"
+        >
+          Simulate Next Status &rarr;
+        </button>
+      </div>
+
+      <!-- Vertical Stepper -->
+      <div id="status-stepper" class="space-y-4">
+        <!-- Populated by JS -->
+      </div>
+
+      <!-- Prominent Pay Bill Button (shown once Served at Table) -->
+      <div id="pay-bill-cta-wrapper" class="hidden mt-6 pt-5 border-t border-cream-dark">
+        <p class="text-sm text-sage font-medium text-center mb-3">
+          Hope you enjoyed your meal! Ready to settle the bill?
+        </p>
+        <button
+          id="proceed-to-pay-btn"
+          class="w-full bg-terracotta hover:bg-terracotta-dark text-white font-semibold py-3.5 rounded-xl shadow-lg shadow-terracotta/25 transition active:scale-[0.99] cursor-pointer"
+        >
+          Proceed to Pay Bill
+        </button>
+      </div>
+    </div>
+
+    <!-- Order Details Summary Card -->
+    <div class="bg-white rounded-2xl border border-cream-dark shadow-sm p-5 sm:p-6">
+      <h3 class="font-semibold text-charcoal mb-3">Order Summary</h3>
+      <div class="text-sm text-charcoal-muted space-y-1 mb-4">
+        <p>Customer: <span id="track-customer-name" class="text-charcoal font-medium">—</span></p>
+        <p>Guests: <span id="track-guests" class="text-charcoal font-medium">—</span></p>
+        <p id="track-note-row" class="hidden">Kitchen Note: <span id="track-note" class="text-charcoal font-medium italic">—</span></p>
+      </div>
+      <div id="track-items-list" class="divide-y divide-cream-dark text-sm">
+        <!-- Populated by JS -->
+      </div>
+      <div class="flex justify-between font-bold text-charcoal pt-3 mt-3 border-t border-cream-dark">
+        <span>Total (incl. 5% GST)</span>
+        <span id="track-total">₹0</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- 6. PAYMENT & DIGITAL BILL VIEW                                      -->
+  <!-- =================================================================== -->
+  <section id="payment-view" class="hidden max-w-2xl mx-auto px-4 sm:px-6 py-8 sm:py-12 animate-fade-up">
+    <!-- Payment Selection Screen -->
+    <div id="payment-checkout-panel">
+      <div class="text-center mb-6">
+        <h2 class="font-serif text-3xl font-bold text-charcoal">Pay Your Bill</h2>
+        <p class="text-sm text-charcoal-muted mt-1">
+          Order <span id="pay-order-id" class="font-semibold text-charcoal">ORD-0000</span> &bull; <span id="pay-table-number">Table #12</span>
+        </p>
+      </div>
+
+      <!-- Bill Summary -->
+      <div class="bg-white rounded-2xl border border-cream-dark shadow-sm p-5 sm:p-6 mb-5 space-y-2.5 text-sm">
+        <h3 class="font-semibold text-charcoal text-base mb-2">Bill Summary</h3>
+        <div class="flex justify-between text-charcoal-muted">
+          <span>Subtotal</span>
+          <span id="pay-subtotal">₹0</span>
+        </div>
+        <div class="flex justify-between text-charcoal-muted">
+          <span>GST (5%)</span>
+          <span id="pay-gst">₹0</span>
+        </div>
+        <div class="flex justify-between text-lg font-bold text-charcoal pt-3 border-t border-cream-dark">
+          <span>Grand Total</span>
+          <span id="pay-total">₹0</span>
+        </div>
+      </div>
+
+      <!-- Payment Method Selector -->
+      <div class="bg-white rounded-2xl border border-cream-dark shadow-sm p-5 sm:p-6 mb-6">
+        <h3 class="font-semibold text-charcoal text-base mb-3">Select Payment Method</h3>
+        <div id="payment-methods" class="grid grid-cols-3 gap-3">
+          <button type="button" data-method="UPI" class="pay-method-btn flex flex-col items-center justify-center p-3.5 rounded-xl border-2 border-terracotta bg-terracotta/5 text-terracotta font-semibold text-sm transition cursor-pointer">
+            <span class="text-xl mb-1">📱</span>
+            UPI
+          </button>
+          <button type="button" data-method="Card" class="pay-method-btn flex flex-col items-center justify-center p-3.5 rounded-xl border-2 border-cream-dark bg-cream/40 text-charcoal font-medium text-sm transition cursor-pointer">
+            <span class="text-xl mb-1">💳</span>
+            Card
+          </button>
+          <button type="button" data-method="Cash" class="pay-method-btn flex flex-col items-center justify-center p-3.5 rounded-xl border-2 border-cream-dark bg-cream/40 text-charcoal font-medium text-sm transition cursor-pointer">
+            <span class="text-xl mb-1">💵</span>
+            Cash
+          </button>
+        </div>
+      </div>
+
+      <button
+        id="confirm-pay-btn"
+        class="w-full bg-sage hover:bg-[#325647] text-white font-semibold py-3.5 rounded-xl shadow-lg transition active:scale-[0.99] cursor-pointer"
+      >
+        Pay Bill Now
+      </button>
+    </div>
+
+    <!-- Paid / Digital Bill Confirmation Screen -->
+    <div id="receipt-panel" class="hidden animate-fade-up">
+      <div class="text-center mb-6">
+        <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-sage/15 text-sage flex items-center justify-center">
+          <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+        </div>
+        <h2 class="font-serif text-3xl font-bold text-charcoal">Payment Successful!</h2>
+        <p id="email-confirmation-msg" class="text-sm text-sage font-medium mt-2 bg-sage/10 inline-block px-4 py-1.5 rounded-full">
+          Digital bill has been sent to your email
+        </p>
+      </div>
+
+      <!-- Formatted Digital Receipt -->
+      <div class="bg-white rounded-2xl border border-cream-dark shadow-sm p-6 font-mono text-xs sm:text-sm space-y-4">
+        <div class="text-center border-b border-dashed border-charcoal/20 pb-4">
+          <p class="font-serif font-bold text-lg text-charcoal">Spice &amp; Ember Bistro</p>
+          <p class="text-charcoal-muted text-xs mt-0.5"><span id="receipt-table-number">Table #12</span> &bull; Pure-Veg Digital Receipt</p>
+          <p id="receipt-datetime" class="text-charcoal-muted text-xs mt-1"></p>
+        </div>
+
+        <div class="space-y-1 text-charcoal-muted">
+          <div class="flex justify-between">
+            <span>Order ID:</span>
+            <span id="receipt-order-id" class="text-charcoal font-semibold">ORD-0000</span>
+          </div>
+          <div class="flex justify-between">
+            <span>Customer:</span>
+            <span id="receipt-name" class="text-charcoal">—</span>
+          </div>
+          <div class="flex justify-between">
+            <span>Payment Method:</span>
+            <span id="receipt-method" class="text-charcoal font-semibold">UPI</span>
+          </div>
+        </div>
+
+        <div id="receipt-items" class="border-y border-dashed border-charcoal/20 py-3 space-y-1.5 text-charcoal">
+          <!-- Populated by JS -->
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-charcoal-muted">
+            <span>Subtotal</span>
+            <span id="receipt-subtotal">₹0</span>
+          </div>
+          <div class="flex justify-between text-charcoal-muted">
+            <span>GST (5%)</span>
+            <span id="receipt-gst">₹0</span>
+          </div>
+          <div class="flex justify-between font-bold text-base text-charcoal pt-2 border-t border-cream-dark">
+            <span>Total Paid</span>
+            <span id="receipt-total">₹0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-3 mt-6">
+        <button
+          type="button"
+          onclick="window.print()"
+          class="flex-1 bg-white hover:bg-cream-dark text-charcoal border border-cream-dark font-semibold py-3.5 rounded-xl transition cursor-pointer"
+        >
+          Print Receipt
+        </button>
+        <button
+          id="new-order-btn"
+          class="flex-1 bg-charcoal hover:bg-[#3A2E28] text-white font-semibold py-3.5 rounded-xl transition cursor-pointer"
+        >
+          Start New Order
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- JAVASCRIPT LOGIC                                                    -->
+  <!-- =================================================================== -->
+  <script>
+    // ---- Mock Pure-Vegetarian Menu Data ----
+    const MENU_ITEMS = [
+      { id: 1, emoji: '🧀', name: 'Charred Paneer Tikka', category: 'Starters', price: 290, desc: 'Smoky cottage cheese cubes with mint chutney & pickled onions.' },
+      { id: 2, emoji: '🥢', name: 'Crispy Lotus Stem', category: 'Starters', price: 260, desc: 'Tossed in honey-chilli glaze, toasted sesame & spring onions.' },
+      { id: 3, emoji: '🧆', name: 'Hara Bhara Kebab', category: 'Starters', price: 250, desc: 'Spinach, green pea & herb patties served with garlic dip.' },
+      { id: 4, emoji: '🍛', name: 'Paneer Butter Masala', category: 'Mains', price: 380, desc: 'Soft paneer simmered in rich tomato-cashew cream gravy.' },
+      { id: 5, emoji: '🍲', name: 'Smoked Dal Makhani', category: 'Mains', price: 340, desc: 'Slow-cooked black lentils finished with cultured butter & cream.' },
+      { id: 6, emoji: '🍕', name: 'Wood-Fired Margherita', category: 'Mains', price: 380, desc: 'San Marzano tomato sauce, fresh basil & buffalo mozzarella.' },
+      { id: 7, emoji: '🫓', name: 'Garlic Butter Naan', category: 'Mains', price: 85, desc: 'Hand-stretched flatbread brushed with roasted garlic butter.' },
+      { id: 8, emoji: '🥭', name: 'Mango Basil Cooler', category: 'Drinks', price: 160, desc: 'Fresh mango purée muddled with sweet basil & sparkling soda.' },
+      { id: 9, emoji: '☕', name: 'Masala Cold Brew', category: 'Drinks', price: 190, desc: '18-hour cold brew infused with cardamom & a hint of jaggery.' },
+      { id: 10, emoji: '🍹', name: 'Classic Mint Mojito', category: 'Drinks', price: 150, desc: 'Zesty lime, crushed mint leaves & chilled sparkling water.' },
+      { id: 11, emoji: '🍮', name: 'Warm Gulab Jamun', category: 'Desserts', price: 180, desc: 'Soft milk dumplings soaked in saffron-cardamom syrup.' },
+      { id: 12, emoji: '🍰', name: 'Salted Caramel Tart', category: 'Desserts', price: 240, desc: 'Crisp cocoa crust filled with dark ganache & sea salt caramel.' },
+    ];
+
+    const CATEGORIES = ['All', 'Starters', 'Mains', 'Drinks', 'Desserts'];
+    const STATUS_STEPS = [
+      { title: 'Confirmed', desc: 'Your order has been received by our kitchen.' },
+      { title: 'In Preparation', desc: 'Our chefs are freshly cooking your dishes.' },
+      { title: 'Ready', desc: 'Plated and heading to your table right now.' },
+      { title: 'Served', desc: 'Enjoy your meal! Bon appétit.' },
+    ];
+
+    // ---- Parse Unique Table QR Metadata from URL ----
+    function getTableFromQR() {
+      const params = new URLSearchParams(window.location.search);
+      const tableNumber = params.get('tableNumber') || '12';
+      const capacityOfTable = Math.max(1, Number(params.get('capacity')) || 4);
+      const rawStatus = params.get('status') || 'Available';
+      const allowedStatuses = ['Available', 'Occupied', 'Reserved'];
+      const tableStatus = allowedStatuses.includes(rawStatus) ? rawStatus : 'Available';
+      return { tableNumber, capacityOfTable, tableStatus };
+    }
+
+    // ---- Application State ----
+    const state = {
+      table: getTableFromQR(),
+      selectedCategory: 'All',
+      cart: {}, // { itemId: quantity }
+      customer: { name: '', email: '', guests: 2 },
+      kitchenNote: '',
+      orderId: null,
+      statusIndex: 0,
+      paymentMethod: 'UPI',
+    };
+
+    // ---- Helpers ----
+    const formatINR = (num) => `₹${Math.round(num).toLocaleString('en-IN')}`;
+
+    function applyTableInfoUI() {
+      const { tableNumber, capacityOfTable, tableStatus } = state.table;
+      const tableLabel = `Table #${tableNumber}`;
+
+      // Hero badge
+      document.getElementById('hero-table-label').textContent = tableLabel;
+      document.getElementById('hero-table-capacity').textContent = `Capacity: ${capacityOfTable}`;
+      const statusEl = document.getElementById('hero-table-status');
+      const dotEl = document.getElementById('hero-table-dot');
+      statusEl.textContent = tableStatus;
+
+      if (tableStatus === 'Available') {
+        statusEl.className = 'text-emerald-300';
+        dotEl.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+      } else if (tableStatus === 'Occupied') {
+        statusEl.className = 'text-amber-300';
+        dotEl.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+      } else {
+        statusEl.className = 'text-rose-300';
+        dotEl.className = 'w-2 h-2 rounded-full bg-rose-400';
+      }
+
+      // Sync table label across views
+      document.getElementById('menu-table-number').textContent = tableLabel;
+      document.getElementById('modal-table-badge').textContent = tableLabel;
+      document.getElementById('track-table-number').textContent = tableLabel;
+      document.getElementById('pay-table-number').textContent = tableLabel;
+      document.getElementById('receipt-table-number').textContent = tableLabel;
+
+      // Sync guest capacity limit
+      const peopleInput = document.getElementById('people-count');
+      peopleInput.max = capacityOfTable;
+      if (Number(peopleInput.value) > capacityOfTable) {
+        peopleInput.value = capacityOfTable;
+      }
+      document.getElementById('capacity-hint').textContent = `Max capacity: ${capacityOfTable} ${capacityOfTable === 1 ? 'guest' : 'guests'}`;
+    }
+
+    function showToast(message, type = 'error') {
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.className = `fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-sm w-[92%] rounded-xl px-4 py-3 text-sm font-medium shadow-lg transition-all duration-300 ${
+        type === 'error' ? 'bg-red-600 text-white' : 'bg-sage text-white'
+      }`;
+      toast.classList.remove('hidden');
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => toast.classList.add('hidden'), 3200);
+    }
+
+    function getCartTotals() {
+      let itemCount = 0;
+      let subtotal = 0;
+      const items = [];
+      for (const [id, qty] of Object.entries(state.cart)) {
+        if (qty > 0) {
+          const item = MENU_ITEMS.find((m) => m.id === Number(id));
+          if (item) {
+            itemCount += qty;
+            subtotal += item.price * qty;
+            items.push({ ...item, qty, lineTotal: item.price * qty });
+          }
+        }
+      }
+      const gst = subtotal * 0.05;
+      const total = subtotal + gst;
+      return { itemCount, subtotal, gst, total, items };
+    }
+
+    // ---- Rendering ----
+    function renderCategories() {
+      const container = document.getElementById('category-filters');
+      container.innerHTML = CATEGORIES.map((cat) => {
+        const active = state.selectedCategory === cat;
+        return `
+          <button
+            type="button"
+            onclick="selectCategory('${cat}')"
+            class="px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition cursor-pointer ${
+              active
+                ? 'bg-terracotta text-white shadow-sm'
+                : 'bg-white border border-cream-dark text-charcoal hover:bg-cream-dark'
+            }"
+          >
+            ${cat}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderMenu() {
+      const grid = document.getElementById('menu-grid');
+      const filtered = state.selectedCategory === 'All'
+        ? MENU_ITEMS
+        : MENU_ITEMS.filter((item) => item.category === state.selectedCategory);
+
+      grid.innerHTML = filtered.map((item) => {
+        const qty = state.cart[item.id] || 0;
+        return `
+          <div class="bg-white rounded-2xl border border-cream-dark p-4 flex flex-col justify-between shadow-sm hover:shadow-md transition">
+            <div>
+              <div class="flex items-start justify-between gap-2 mb-1.5">
+                <div class="flex items-center gap-2">
+                  <span class="w-9 h-9 rounded-xl bg-cream flex items-center justify-center text-lg shrink-0">${item.emoji}</span>
+                  <h3 class="font-semibold text-charcoal leading-snug">${item.name}</h3>
+                </div>
+                <span class="font-bold text-charcoal shrink-0">${formatINR(item.price)}</span>
+              </div>
+              <p class="text-xs text-charcoal-muted leading-relaxed mb-4">${item.desc}</p>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-medium text-sage bg-sage/10 px-2.5 py-0.5 rounded-full">Veg &bull; ${item.category}</span>
+              ${
+                qty === 0
+                  ? `<button type="button" onclick="updateQty(${item.id}, 1)" class="px-4 py-1.5 rounded-full border border-terracotta text-terracotta hover:bg-terracotta hover:text-white text-xs font-semibold transition cursor-pointer">Add +</button>`
+                  : `<div class="inline-flex items-center gap-2 bg-terracotta text-white rounded-full px-1.5 py-1">
+                      <button type="button" onclick="updateQty(${item.id}, -1)" class="w-6 h-6 rounded-full hover:bg-white/20 flex items-center justify-center font-bold text-sm cursor-pointer">−</button>
+                      <span class="text-xs font-bold min-w-[16px] text-center">${qty}</span>
+                      <button type="button" onclick="updateQty(${item.id}, 1)" class="w-6 h-6 rounded-full hover:bg-white/20 flex items-center justify-center font-bold text-sm cursor-pointer">+</button>
+                    </div>`
+              }
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateCartUI() {
+      const { itemCount, subtotal, items } = getCartTotals();
+
+      // Sticky cart bar
+      document.getElementById('cart-bar-count').textContent = itemCount;
+      document.getElementById('cart-bar-subtotal').textContent = formatINR(subtotal);
+
+      // Customer form live preview
+      document.getElementById('form-item-badge').textContent = `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`;
+      const previewEl = document.getElementById('form-items-preview');
+      if (items.length === 0) {
+        previewEl.innerHTML = 'No items selected yet. Browse the menu below to add dishes!';
+      } else {
+        previewEl.innerHTML = items
+          .map((i) => `<div class="flex justify-between py-0.5 text-charcoal"><span>${i.qty}× ${i.name}</span><span class="font-medium">${formatINR(i.lineTotal)}</span></div>`)
+          .join('');
+      }
+    }
+
+    function renderCartModal() {
+      const name = document.getElementById('customer-name').value.trim();
+      const email = document.getElementById('customer-email').value.trim();
+      const guests = document.getElementById('people-count').value || 2;
+      const { itemCount, subtotal, gst, total, items } = getCartTotals();
+
+      document.getElementById('modal-item-count-badge').textContent = `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`;
+      document.getElementById('modal-name').textContent = name || 'Not entered yet';
+      document.getElementById('modal-email').textContent = email || 'Not entered yet';
+      document.getElementById('modal-guests').textContent = `${guests} ${Number(guests) === 1 ? 'person' : 'people'}`;
+
+      const listEl = document.getElementById('modal-items-list');
+      if (items.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center py-8">
+            <p class="text-3xl mb-2">🍽️</p>
+            <p class="text-sm font-semibold text-charcoal">Your cart is empty</p>
+            <p class="text-xs text-charcoal-muted mt-1">Close this window and add delicious dishes from the menu.</p>
+          </div>
+        `;
+      } else {
+        listEl.innerHTML = items
+          .map(
+            (i) => `
+          <div class="flex items-center justify-between gap-3 py-3 text-sm">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-10 h-10 rounded-xl bg-cream flex items-center justify-center text-lg shrink-0">${i.emoji}</span>
+              <div class="min-w-0">
+                <p class="font-medium text-charcoal truncate">${i.name}</p>
+                <p class="text-xs text-charcoal-muted">${formatINR(i.price)} each</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <div class="inline-flex items-center gap-1 bg-cream rounded-full px-1 py-0.5">
+                <button type="button" onclick="updateQty(${i.id}, -1); renderCartModal();" class="w-6 h-6 rounded-full hover:bg-cream-dark font-bold cursor-pointer" aria-label="Decrease quantity">−</button>
+                <span class="text-xs font-bold min-w-[16px] text-center">${i.qty}</span>
+                <button type="button" onclick="updateQty(${i.id}, 1); renderCartModal();" class="w-6 h-6 rounded-full hover:bg-cream-dark font-bold cursor-pointer" aria-label="Increase quantity">+</button>
+              </div>
+              <span class="font-semibold text-charcoal w-12 text-right">${formatINR(i.lineTotal)}</span>
+              <button type="button" onclick="removeItem(${i.id}); renderCartModal();" class="p-1.5 text-charcoal-muted hover:text-red-600 transition cursor-pointer" aria-label="Remove item" title="Remove item">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </button>
+            </div>
+          </div>`
+          )
+          .join('');
+      }
+
+      document.getElementById('modal-subtotal').textContent = formatINR(subtotal);
+      document.getElementById('modal-gst').textContent = formatINR(gst);
+      document.getElementById('modal-total').textContent = formatINR(total);
+      document.getElementById('place-order-btn').textContent = `Place Order • ${formatINR(total)}`;
+    }
+
+    function renderTrackingView() {
+      const { total, items } = getCartTotals();
+      document.getElementById('track-order-id').textContent = state.orderId;
+      document.getElementById('track-customer-name').textContent = state.customer.name;
+      document.getElementById('track-guests').textContent = `${state.customer.guests} guests`;
+      const noteRow = document.getElementById('track-note-row');
+      if (state.kitchenNote) {
+        document.getElementById('track-note').textContent = state.kitchenNote;
+        noteRow.classList.remove('hidden');
+      } else {
+        noteRow.classList.add('hidden');
+      }
+      document.getElementById('track-total').textContent = formatINR(total);
+
+      document.getElementById('track-items-list').innerHTML = items
+        .map((i) => `<div class="flex justify-between py-2"><span>${i.qty}× ${i.name}</span><span class="font-medium">${formatINR(i.lineTotal)}</span></div>`)
+        .join('');
+
+      // Render Stepper
+      const stepper = document.getElementById('status-stepper');
+      stepper.innerHTML = STATUS_STEPS.map((step, idx) => {
+        const done = idx < state.statusIndex;
+        const current = idx === state.statusIndex;
+        return `
+          <div class="flex items-start gap-3.5">
+            <div class="mt-0.5 flex flex-col items-center">
+              <div class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
+                done
+                  ? 'bg-sage text-white'
+                  : current
+                  ? 'bg-terracotta text-white ring-4 ring-terracotta/20'
+                  : 'bg-cream-dark text-charcoal-muted'
+              }">
+                ${done ? '✓' : idx + 1}
+              </div>
+              ${idx < STATUS_STEPS.length - 1 ? `<div class="w-0.5 h-6 mt-1 ${done ? 'bg-sage' : 'bg-cream-dark'}"></div>` : ''}
+            </div>
+            <div class="pt-0.5">
+              <p class="font-semibold text-sm ${done || current ? 'text-charcoal' : 'text-charcoal-muted'}">${step.title}</p>
+              <p class="text-xs text-charcoal-muted mt-0.5">${step.desc}</p>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Show "Proceed to Pay Bill" when Served at Table
+      const payWrapper = document.getElementById('pay-bill-cta-wrapper');
+      const simBtn = document.getElementById('simulate-status-btn');
+      if (state.statusIndex >= STATUS_STEPS.length - 1) {
+        payWrapper.classList.remove('hidden');
+        simBtn.classList.add('hidden');
+      } else {
+        payWrapper.classList.add('hidden');
+        simBtn.classList.remove('hidden');
+      }
+    }
+
+    // ---- Global Actions (bound in HTML) ----
+    window.selectCategory = function (category) {
+      state.selectedCategory = category;
+      renderCategories();
+      renderMenu();
+    };
+
+    window.updateQty = function (itemId, delta) {
+      const next = (state.cart[itemId] || 0) + delta;
+      if (next <= 0) {
+        delete state.cart[itemId];
+      } else {
+        state.cart[itemId] = next;
+      }
+      renderMenu();
+      updateCartUI();
+    };
+
+    window.removeItem = function (itemId) {
+      delete state.cart[itemId];
+      renderMenu();
+      updateCartUI();
+    };
+
+    function closeCartModal() {
+      document.getElementById('cart-modal').classList.add('hidden');
+    }
+
+    // ---- Event Listeners ----
+    document.getElementById('start-ordering-btn').addEventListener('click', () => {
+      document.getElementById('customer-form-section').scrollIntoView({ behavior: 'smooth' });
+    });
+
+    document.getElementById('guests-dec').addEventListener('click', () => {
+      const input = document.getElementById('people-count');
+      input.value = Math.max(1, Number(input.value) - 1);
+    });
+
+    document.getElementById('guests-inc').addEventListener('click', () => {
+      const input = document.getElementById('people-count');
+      const maxCap = state.table.capacityOfTable;
+      const current = Number(input.value);
+      if (current < maxCap) {
+        input.value = current + 1;
+      } else {
+        showToast(`Table #${state.table.tableNumber} has a maximum capacity of ${maxCap} guests.`);
+      }
+    });
+
+    document.getElementById('open-cart-btn').addEventListener('click', () => {
+      renderCartModal();
+      document.getElementById('cart-modal').classList.remove('hidden');
+    });
+
+    document.getElementById('close-cart-btn').addEventListener('click', closeCartModal);
+
+    // Click outside modal card to close
+    document.getElementById('cart-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'cart-modal') closeCartModal();
+    });
+
+    // Escape key to close modal
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !document.getElementById('cart-modal').classList.contains('hidden')) {
+        closeCartModal();
+      }
+    });
+
+    // Edit Customer Details link inside modal
+    document.getElementById('edit-customer-btn').addEventListener('click', () => {
+      closeCartModal();
+      document.getElementById('customer-form-section').scrollIntoView({ behavior: 'smooth' });
+      setTimeout(() => document.getElementById('customer-name').focus(), 400);
+    });
+
+    document.getElementById('place-order-btn').addEventListener('click', () => {
+      const name = document.getElementById('customer-name').value.trim();
+      const email = document.getElementById('customer-email').value.trim();
+      const guests = Number(document.getElementById('people-count').value) || 2;
+      const kitchenNote = document.getElementById('kitchen-note').value.trim();
+      const { itemCount } = getCartTotals();
+
+      if (!name) {
+        showToast('Please enter your name before placing the order.');
+        closeCartModal();
+        document.getElementById('customer-name').focus();
+        return;
+      }
+      if (!email || !email.includes('@')) {
+        showToast('Please enter a valid email address for your digital bill.');
+        closeCartModal();
+        document.getElementById('customer-email').focus();
+        return;
+      }
+      if (itemCount === 0) {
+        showToast('Please add at least one item from the menu.');
+        closeCartModal();
+        return;
+      }
+
+      // Save customer & generate Order ID
+      state.customer = { name, email, guests };
+      state.kitchenNote = kitchenNote;
+      state.orderId = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+      state.statusIndex = 0;
+      state.table.tableStatus = 'Occupied';
+      applyTableInfoUI();
+
+      // Transition to Tracking View
+      closeCartModal();
+      document.getElementById('ordering-view').classList.add('hidden');
+      document.getElementById('tracking-view').classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      renderTrackingView();
+      showToast(`Order ${state.orderId} placed successfully!`, 'success');
+    });
+
+    document.getElementById('simulate-status-btn').addEventListener('click', () => {
+      if (state.statusIndex < STATUS_STEPS.length - 1) {
+        state.statusIndex += 1;
+        renderTrackingView();
+      }
+    });
+
+    document.getElementById('proceed-to-pay-btn').addEventListener('click', () => {
+      const { subtotal, gst, total } = getCartTotals();
+      document.getElementById('pay-order-id').textContent = state.orderId;
+      document.getElementById('pay-subtotal').textContent = formatINR(subtotal);
+      document.getElementById('pay-gst').textContent = formatINR(gst);
+      document.getElementById('pay-total').textContent = formatINR(total);
+
+      document.getElementById('tracking-view').classList.add('hidden');
+      document.getElementById('payment-view').classList.remove('hidden');
+      document.getElementById('payment-checkout-panel').classList.remove('hidden');
+      document.getElementById('receipt-panel').classList.add('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    // Payment method selection
+    document.querySelectorAll('.pay-method-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.paymentMethod = btn.dataset.method;
+        document.querySelectorAll('.pay-method-btn').forEach((b) => {
+          b.className = 'pay-method-btn flex flex-col items-center justify-center p-3.5 rounded-xl border-2 border-cream-dark bg-cream/40 text-charcoal font-medium text-sm transition cursor-pointer';
+        });
+        btn.className = 'pay-method-btn flex flex-col items-center justify-center p-3.5 rounded-xl border-2 border-terracotta bg-terracotta/5 text-terracotta font-semibold text-sm transition cursor-pointer';
+      });
+    });
+
+    // Pay Bill Simulation -> Digital Receipt
+    document.getElementById('confirm-pay-btn').addEventListener('click', () => {
+      const btn = document.getElementById('confirm-pay-btn');
+      btn.disabled = true;
+      btn.textContent = 'Processing Payment...';
+
+      setTimeout(() => {
+        const { subtotal, gst, total, items } = getCartTotals();
+        const now = new Date();
+        document.getElementById('receipt-datetime').textContent = now.toLocaleString('en-IN', {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        });
+        document.getElementById('receipt-order-id').textContent = state.orderId;
+        document.getElementById('receipt-name').textContent = state.customer.name;
+        document.getElementById('receipt-method').textContent = state.paymentMethod;
+        document.getElementById('receipt-items').innerHTML = items
+          .map((i) => `<div class="flex justify-between"><span>${i.qty}× ${i.name}</span><span>${formatINR(i.lineTotal)}</span></div>`)
+          .join('');
+        document.getElementById('receipt-subtotal').textContent = formatINR(subtotal);
+        document.getElementById('receipt-gst').textContent = formatINR(gst);
+        document.getElementById('receipt-total').textContent = formatINR(total);
+        document.getElementById('email-confirmation-msg').textContent = `Digital bill has been sent to ${state.customer.email}`;
+
+        document.getElementById('payment-checkout-panel').classList.add('hidden');
+        document.getElementById('receipt-panel').classList.remove('hidden');
+        btn.disabled = false;
+        btn.textContent = 'Pay Bill Now';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 900);
+    });
+
+    // Reset Flow
+    document.getElementById('new-order-btn').addEventListener('click', () => {
+      state.cart = {};
+      state.kitchenNote = '';
+      state.orderId = null;
+      state.statusIndex = 0;
+      state.selectedCategory = 'All';
+      state.table.tableStatus = 'Available';
+      document.getElementById('customer-form').reset();
+      document.getElementById('kitchen-note').value = '';
+      document.getElementById('people-count').value = Math.min(2, state.table.capacityOfTable);
+
+      applyTableInfoUI();
+      renderCategories();
+      renderMenu();
+      updateCartUI();
+
+      document.getElementById('payment-view').classList.add('hidden');
+      document.getElementById('ordering-view').classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    // ---- Initial Render ----
+    applyTableInfoUI();
+    renderCategories();
+    renderMenu();
+    updateCartUI();
+  </script>
+</body>
+</html>

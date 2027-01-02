@@ -1,9 +1,12 @@
 
 package com.restro.billing.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restro.billing.client.OrderServiceClient;
+import com.restro.billing.client.SessionServiceClient;
 import com.restro.billing.client.dto.OrderServiceOrderItemResponse;
 import com.restro.billing.client.dto.OrderServiceOrderResponse;
+import com.restro.billing.client.dto.SessionServiceSessionResponse;
 import com.restro.billing.config.BillingProperties;
 import com.restro.billing.dto.request.GenerateBillRequest;
 import com.restro.billing.dto.request.RecordPaymentRequest;
@@ -11,6 +14,7 @@ import com.restro.billing.dto.response.BillResponse;
 import com.restro.billing.dto.response.PaymentResponse;
 import com.restro.billing.entities.Bill;
 import com.restro.billing.entities.BillItem;
+import com.restro.billing.entities.OutboxEvent;
 import com.restro.billing.entities.Payment;
 import com.restro.billing.enums.BillStatus;
 import com.restro.billing.enums.PaymentMethod;
@@ -20,7 +24,9 @@ import com.restro.billing.exception.BillNotFoundException;
 import com.restro.billing.exception.InvalidBillingOperationException;
 import com.restro.billing.repository.BillItemRepository;
 import com.restro.billing.repository.BillRepository;
+import com.restro.billing.repository.OutboxEventRepository;
 import com.restro.billing.repository.PaymentRepository;
+import com.restro.events.billing.BillPaidEvent;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +38,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -53,13 +60,22 @@ class BillingServiceTest {
     private PaymentRepository paymentRepository;
 
     @Mock
+    private OutboxEventRepository outboxEventRepository;
+
+    @Mock
     private OrderServiceClient orderServiceClient;
+
+    @Mock
+    private SessionServiceClient sessionServiceClient;
 
     @Mock
     private BillNumberGenerator billNumberGenerator;
 
     @Mock
     private BillingProperties billingProperties;
+
+    @Mock
+    private ObjectMapper objectMapper;
 
     @InjectMocks
     private BillingService billingService;
@@ -68,6 +84,7 @@ class BillingServiceTest {
     private UUID sessionId;
     private UUID orderId;
     private UUID billId;
+    private UUID tableId;
 
     @BeforeEach
     void setUp() {
@@ -75,6 +92,7 @@ class BillingServiceTest {
         sessionId = UUID.randomUUID();
         orderId = UUID.randomUUID();
         billId = UUID.randomUUID();
+        tableId = UUID.randomUUID();
     }
 
     // ==========================================
@@ -89,6 +107,8 @@ class BillingServiceTest {
 
         OrderServiceOrderResponse completedOrder =
                 createOrder("COMPLETED", "100.00", 2);
+
+        mockValidSession();
 
         when(billRepository.existsBySessionId(sessionId))
                 .thenReturn(false);
@@ -120,11 +140,14 @@ class BillingServiceTest {
         assertNotNull(response);
         assertEquals(billId, response.id());
         assertEquals("RST-TEST-001", response.billNumber());
+        assertEquals("Rahul", response.customerName());
+        assertEquals("rahul@example.com", response.customerEmail());
         assertEquals(new BigDecimal("200.00"), response.subtotal());
         assertEquals(new BigDecimal("10.00"), response.taxAmount());
         assertEquals(new BigDecimal("210.00"), response.grandTotal());
         assertEquals(BillStatus.GENERATED, response.status());
 
+        verify(sessionServiceClient).getSession(sessionId);
         verify(billRepository).saveAndFlush(any(Bill.class));
         verify(billItemRepository).saveAll(anyList());
     }
@@ -140,6 +163,8 @@ class BillingServiceTest {
 
         OrderServiceOrderResponse pendingOrder =
                 createOrder("IN_PREPARATION", "500.00", 1);
+
+        mockValidSession();
 
         when(billRepository.existsBySessionId(sessionId))
                 .thenReturn(false);
@@ -201,6 +226,7 @@ class BillingServiceTest {
         );
 
         verifyNoInteractions(orderServiceClient);
+        verifyNoInteractions(sessionServiceClient);
         verify(billRepository, never()).saveAndFlush(any());
     }
 
@@ -212,6 +238,8 @@ class BillingServiceTest {
 
         OrderServiceOrderResponse pendingOrder =
                 createOrder("IN_PREPARATION", "100.00", 1);
+
+        mockValidSession();
 
         when(billRepository.existsBySessionId(sessionId))
                 .thenReturn(false);
@@ -232,6 +260,8 @@ class BillingServiceTest {
 
         GenerateBillRequest request =
                 new GenerateBillRequest(restaurantId, sessionId);
+
+        mockValidSession();
 
         when(billRepository.existsBySessionId(sessionId))
                 .thenReturn(false);
@@ -257,7 +287,7 @@ class BillingServiceTest {
     // ==========================================
 
     @Test
-    void recordPayment_shouldMarkBillAsPaid() {
+    void recordPayment_shouldMarkBillAsPaid() throws Exception {
 
         Bill bill = createBill(new BigDecimal("100.00"));
 
@@ -276,9 +306,19 @@ class BillingServiceTest {
                 .thenReturn(List.of());
 
         when(paymentRepository.save(any(Payment.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
+                .thenAnswer(invocation -> {
+                    Payment payment = invocation.getArgument(0);
+                    payment.setId(UUID.randomUUID());
+                    return payment;
+                });
 
         when(billRepository.save(any(Bill.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        when(objectMapper.writeValueAsString(any(BillPaidEvent.class)))
+                .thenReturn("{\"eventType\":\"BillPaidEvent\"}");
+
+        when(outboxEventRepository.save(any(OutboxEvent.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         PaymentResponse response =
@@ -290,6 +330,25 @@ class BillingServiceTest {
 
         verify(paymentRepository).save(any(Payment.class));
         verify(billRepository).save(bill);
+
+        ArgumentCaptor<OutboxEvent> outboxCaptor =
+                ArgumentCaptor.forClass(OutboxEvent.class);
+
+        verify(outboxEventRepository).save(outboxCaptor.capture());
+
+        OutboxEvent savedEvent = outboxCaptor.getValue();
+
+        assertEquals("BILL", savedEvent.getAggregateType());
+        assertEquals(billId, savedEvent.getAggregateId());
+        assertEquals("BillPaidEvent", savedEvent.getEventType());
+        assertEquals(
+                "restro.billing.bill-paid",
+                savedEvent.getTopic()
+        );
+        assertEquals("PENDING", savedEvent.getStatus());
+        assertEquals(0, savedEvent.getAttempts());
+        assertNotNull(savedEvent.getPayload());
+        assertNotNull(savedEvent.getCreatedAt());
     }
 
     @Test
@@ -320,6 +379,8 @@ class BillingServiceTest {
         billingService.recordPayment(billId, request);
 
         assertEquals(BillStatus.PARTIALLY_PAID, bill.getStatus());
+
+        verify(outboxEventRepository, never()).save(any());
     }
 
     @Test
@@ -347,6 +408,7 @@ class BillingServiceTest {
         );
 
         verify(paymentRepository, never()).save(any());
+        verify(outboxEventRepository, never()).save(any());
     }
 
     @Test
@@ -371,6 +433,7 @@ class BillingServiceTest {
         );
 
         verify(paymentRepository, never()).save(any());
+        verify(outboxEventRepository, never()).save(any());
     }
 
     @Test
@@ -395,6 +458,7 @@ class BillingServiceTest {
         );
 
         verify(paymentRepository, never()).save(any());
+        verify(outboxEventRepository, never()).save(any());
     }
 
     // ==========================================
@@ -428,6 +492,26 @@ class BillingServiceTest {
     // ==========================================
     // TEST HELPERS
     // ==========================================
+
+    private void mockValidSession() {
+
+        SessionServiceSessionResponse session =
+                new SessionServiceSessionResponse(
+                        sessionId,
+                        tableId,
+                        "Rahul",
+                        "rahul@example.com",
+                        2,
+                        "ACTIVE",
+                        Instant.now(),
+                        Instant.now(),
+                        false,
+                        null
+                );
+
+        when(sessionServiceClient.getSession(sessionId))
+                .thenReturn(session);
+    }
 
     private OrderServiceOrderResponse createOrder(
             String status,
@@ -469,6 +553,8 @@ class BillingServiceTest {
                 .billNumber("RST-TEST-001")
                 .restaurantId(restaurantId)
                 .sessionId(sessionId)
+                .customerName("Rahul")
+                .customerEmail("rahul@example.com")
                 .subtotal(grandTotal)
                 .taxAmount(BigDecimal.ZERO)
                 .discountAmount(BigDecimal.ZERO)

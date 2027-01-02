@@ -37,6 +37,12 @@ public class Bill {
     @Column(name = "session_id", nullable = false, unique = true)
     private UUID sessionId;
 
+    @Column(name = "customer_name", length = 100)
+    private String customerName;
+
+    @Column(name = "customer_email", length = 150)
+    private String customerEmail;
+
     @Column(name = "subtotal", nullable = false, precision = 12, scale = 2)
     private BigDecimal subtotal;
 

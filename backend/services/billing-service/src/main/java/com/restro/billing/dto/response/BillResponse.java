@@ -1,3 +1,4 @@
+
 package com.restro.billing.dto.response;
 
 import com.restro.billing.enums.BillStatus;
@@ -13,6 +14,9 @@ public record BillResponse(
         String billNumber,
         UUID restaurantId,
         UUID sessionId,
+
+        String customerName,
+        String customerEmail,
 
         BigDecimal subtotal,
         BigDecimal taxAmount,

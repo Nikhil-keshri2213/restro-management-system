@@ -1,9 +1,15 @@
 
 package com.restro.billing.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.restro.events.billing.BillPaidEvent;
+import com.restro.events.billing.BillPaidItem;
 import com.restro.billing.client.OrderServiceClient;
+import com.restro.billing.client.SessionServiceClient;
 import com.restro.billing.client.dto.OrderServiceOrderItemResponse;
 import com.restro.billing.client.dto.OrderServiceOrderResponse;
+import com.restro.billing.client.dto.SessionServiceSessionResponse;
 import com.restro.billing.config.BillingProperties;
 import com.restro.billing.dto.request.GenerateBillRequest;
 import com.restro.billing.dto.request.RecordPaymentRequest;
@@ -12,6 +18,7 @@ import com.restro.billing.dto.response.BillResponse;
 import com.restro.billing.dto.response.PaymentResponse;
 import com.restro.billing.entities.Bill;
 import com.restro.billing.entities.BillItem;
+import com.restro.billing.entities.OutboxEvent;
 import com.restro.billing.entities.Payment;
 import com.restro.billing.enums.BillStatus;
 import com.restro.billing.enums.PaymentStatus;
@@ -20,6 +27,7 @@ import com.restro.billing.exception.BillNotFoundException;
 import com.restro.billing.exception.InvalidBillingOperationException;
 import com.restro.billing.repository.BillItemRepository;
 import com.restro.billing.repository.BillRepository;
+import com.restro.billing.repository.OutboxEventRepository;
 import com.restro.billing.repository.PaymentRepository;
 
 import jakarta.transaction.Transactional;
@@ -36,27 +44,44 @@ import java.util.UUID;
 @Service
 public class BillingService {
 
+    private static final String BILL_PAID_TOPIC =
+            "restro.billing.bill-paid";
+
+    private static final String BILL_PAID_EVENT_TYPE =
+            "BillPaidEvent";
+
     private final BillRepository billRepository;
     private final BillItemRepository billItemRepository;
     private final PaymentRepository paymentRepository;
+    private final OutboxEventRepository outboxEventRepository;
+
     private final OrderServiceClient orderServiceClient;
+    private final SessionServiceClient sessionServiceClient;
+
     private final BillNumberGenerator billNumberGenerator;
     private final BillingProperties billingProperties;
+    private final ObjectMapper objectMapper;
 
     public BillingService(
             BillRepository billRepository,
             BillItemRepository billItemRepository,
             PaymentRepository paymentRepository,
+            OutboxEventRepository outboxEventRepository,
             OrderServiceClient orderServiceClient,
+            SessionServiceClient sessionServiceClient,
             BillNumberGenerator billNumberGenerator,
-            BillingProperties billingProperties
+            BillingProperties billingProperties,
+            ObjectMapper objectMapper
     ) {
         this.billRepository = billRepository;
         this.billItemRepository = billItemRepository;
         this.paymentRepository = paymentRepository;
+        this.outboxEventRepository = outboxEventRepository;
         this.orderServiceClient = orderServiceClient;
+        this.sessionServiceClient = sessionServiceClient;
         this.billNumberGenerator = billNumberGenerator;
         this.billingProperties = billingProperties;
+        this.objectMapper = objectMapper;
     }
 
     // ==========================================
@@ -68,6 +93,25 @@ public class BillingService {
 
         if (billRepository.existsBySessionId(request.sessionId())) {
             throw new BillAlreadyExistsException(request.sessionId());
+        }
+
+        SessionServiceSessionResponse session =
+                sessionServiceClient.getSession(request.sessionId());
+
+        if (session == null || !request.sessionId().equals(session.id())) {
+            throw new InvalidBillingOperationException(
+                    "Invalid dining session details"
+            );
+        }
+
+        if (session.customerName() == null
+                || session.customerName().isBlank()
+                || session.customerEmail() == null
+                || session.customerEmail().isBlank()) {
+
+            throw new InvalidBillingOperationException(
+                    "Customer details are missing from the dining session"
+            );
         }
 
         List<OrderServiceOrderResponse> orders =
@@ -126,6 +170,7 @@ public class BillingService {
 
                 if (item.lineTotal() != null
                         && item.lineTotal().compareTo(lineTotal) != 0) {
+
                     throw new InvalidBillingOperationException(
                             "Order item line total does not match its price and quantity"
                     );
@@ -153,8 +198,6 @@ public class BillingService {
 
         subtotal = subtotal.setScale(2, RoundingMode.HALF_UP);
 
-        // Tax rate is configured as a percentage.
-        // Example: 5.00 means 5%.
         BigDecimal taxRate = billingProperties.getTaxRate();
 
         if (taxRate == null
@@ -181,6 +224,8 @@ public class BillingService {
                 .billNumber(billNumberGenerator.generate())
                 .restaurantId(request.restaurantId())
                 .sessionId(request.sessionId())
+                .customerName(session.customerName())
+                .customerEmail(session.customerEmail())
                 .subtotal(subtotal)
                 .taxAmount(taxAmount)
                 .discountAmount(discountAmount)
@@ -189,14 +234,17 @@ public class BillingService {
                 .build();
 
         try {
+
             Bill savedBill = billRepository.saveAndFlush(bill);
 
             billItems.forEach(item -> item.setBillId(savedBill.getId()));
+
             billItemRepository.saveAll(billItems);
 
             return getBillResponse(savedBill);
 
         } catch (DataIntegrityViolationException ex) {
+
             throw new BillAlreadyExistsException(request.sessionId());
         }
     }
@@ -228,6 +276,7 @@ public class BillingService {
 
         if (request.amount() == null
                 || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
+
             throw new InvalidBillingOperationException(
                     "Payment amount must be greater than zero"
             );
@@ -262,16 +311,103 @@ public class BillingService {
 
         BigDecimal totalPaid = alreadyPaid.add(paymentAmount);
 
-        if (totalPaid.compareTo(bill.getGrandTotal()) >= 0) {
+        boolean billFullyPaid =
+                totalPaid.compareTo(bill.getGrandTotal()) >= 0;
+
+        if (billFullyPaid) {
+
             bill.setStatus(BillStatus.PAID);
+
         } else {
+
             bill.setStatus(BillStatus.PARTIALLY_PAID);
         }
 
         billRepository.save(bill);
 
+        // Create the outbox event only when the bill is fully paid.
+        if (billFullyPaid) {
+            createBillPaidOutboxEvent(bill, savedPayment, now);
+        }
+
         return mapPaymentResponse(savedPayment);
     }
+
+    // ==========================================
+    // CREATE BILL PAID OUTBOX EVENT
+    // ==========================================
+
+    
+private void createBillPaidOutboxEvent(
+        Bill bill,
+        Payment payment,
+        Instant paidAt
+) {
+
+    List<BillPaidItem> items = billItemRepository
+            .findByBillId(bill.getId())
+            .stream()
+            .map(item -> new BillPaidItem(
+                    item.getItemName(),
+                    item.getQuantity(),
+                    item.getUnitPrice(),
+                    item.getLineTotal()
+            ))
+            .toList();
+
+    BillPaidEvent event = new BillPaidEvent(
+            UUID.randomUUID(),
+
+            bill.getId(),
+            bill.getBillNumber(),
+
+            bill.getSessionId(),
+            bill.getRestaurantId(),
+
+            bill.getCustomerName(),
+            bill.getCustomerEmail(),
+
+            bill.getSubtotal(),
+            bill.getTaxAmount(),
+            bill.getDiscountAmount(),
+            bill.getGrandTotal(),
+
+            items,
+
+            payment.getId(),
+            payment.getAmount(),
+            payment.getPaymentMethod().name(),
+            payment.getPaymentStatus().name(),
+
+            paidAt
+    );
+
+    try {
+
+        String payload = objectMapper.writeValueAsString(event);
+
+        OutboxEvent outboxEvent = OutboxEvent.builder()
+                .aggregateType("BILL")
+                .aggregateId(bill.getId())
+                .eventType(BILL_PAID_EVENT_TYPE)
+                .topic(BILL_PAID_TOPIC)
+                .payload(payload)
+                .status("PENDING")
+                .attempts(0)
+                .createdAt(Instant.now())
+                .build();
+
+        outboxEventRepository.save(outboxEvent);
+
+    } catch (JsonProcessingException ex) {
+
+        throw new IllegalStateException(
+                "Failed to serialize BillPaidEvent",
+                ex
+        );
+    }
+}
+
 
     // ==========================================
     // GET BILL BY ID
@@ -342,6 +478,8 @@ public class BillingService {
                 bill.getBillNumber(),
                 bill.getRestaurantId(),
                 bill.getSessionId(),
+                bill.getCustomerName(),
+                bill.getCustomerEmail(),
                 bill.getSubtotal(),
                 bill.getTaxAmount(),
                 bill.getDiscountAmount(),

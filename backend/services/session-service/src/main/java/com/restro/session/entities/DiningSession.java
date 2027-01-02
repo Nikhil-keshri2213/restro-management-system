@@ -25,6 +25,15 @@ public class DiningSession {
     @Column(name = "table_id", nullable = false)
     private UUID tableId;
 
+    @Column(name = "customer_name", nullable = false, length = 100)
+    private String customerName;
+
+    @Column(name = "customer_email", nullable = false, length = 150)
+    private String customerEmail;
+
+    @Column(name = "number_of_people", nullable = false)
+    private Integer numberOfPeople;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private SessionStatus status;

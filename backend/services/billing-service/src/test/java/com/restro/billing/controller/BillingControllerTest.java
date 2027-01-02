@@ -292,23 +292,29 @@ class BillingControllerTest {
 
     private BillResponse createBillResponse() {
 
-        return new BillResponse(
-                billId,
-                "RST-TEST-001",
-                restaurantId,
-                sessionId,
-                new BigDecimal("100.00"),
-                new BigDecimal("5.00"),
-                BigDecimal.ZERO,
-                new BigDecimal("105.00"),
-                BillStatus.GENERATED,
-                List.of(),
-                List.of(),
-                Instant.now(),
-                Instant.now()
-        );
-    }
+    return new BillResponse(
+            billId,
+            "RST-TEST-001",
+            restaurantId,
+            sessionId,
 
+            "Rahul",
+            "rahul@example.com",
+
+            new BigDecimal("100.00"),
+            new BigDecimal("5.00"),
+            BigDecimal.ZERO,
+            new BigDecimal("105.00"),
+
+            BillStatus.GENERATED,
+
+            List.of(),
+            List.of(),
+
+            Instant.now(),
+            Instant.now()
+    );
+}
     private PaymentResponse createPaymentResponse() {
 
         return new PaymentResponse(

@@ -3,3 +3,4 @@ CREATE DATABASE session_db;
 CREATE DATABASE table_db;
 CREATE DATABASE order_db;
 CREATE DATABASE billing_db;
+CREATE DATABASE notification_db;
